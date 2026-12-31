@@ -83,7 +83,10 @@ public class WorkspaceToolProvider extends AbstractToolProvider {
 			Workspace previousWorkspace = workspaceManager.getCurrent();
 			WorkspaceResource resource = importResourceFromPath(path);
 			Workspace workspace = new BasicWorkspace(resource);
-			workspaceManager.setCurrent(workspace);
+			if (!workspaceManager.setCurrent(workspace)) {
+				return createErrorResult("Recaf refused to replace the current workspace (a close condition, " +
+						"such as an unsaved-changes prompt, declined). The previous workspace is still open.");
+			}
 			revisionTracker.remove(previousWorkspace);
 			markWorkspaceMutated(workspace);
 
@@ -107,7 +110,9 @@ public class WorkspaceToolProvider extends AbstractToolProvider {
 				.build();
 		registerTool(tool, (exchange, args) -> {
 			Workspace workspace = requireWorkspace();
-			workspaceManager.closeCurrent();
+			if (!workspaceManager.closeCurrent()) {
+				return createErrorResult("Recaf refused to close the current workspace.");
+			}
 			markWorkspaceMutated(workspace);
 			revisionTracker.remove(workspace);
 			return createTextResult("Workspace closed successfully.");
@@ -237,7 +242,7 @@ public class WorkspaceToolProvider extends AbstractToolProvider {
 			logger.info("Adding supporting resource from: {}", path);
 
 			WorkspaceResource resource = importResourceFromPath(path);
-			workspace.getSupportingResources().add(resource);
+			workspace.addSupportingResource(resource);
 			markWorkspaceMutated(workspace);
 
 			LinkedHashMap<String, Object> result = new LinkedHashMap<>();

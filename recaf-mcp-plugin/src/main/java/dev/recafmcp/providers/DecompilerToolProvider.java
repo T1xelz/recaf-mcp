@@ -4,6 +4,7 @@ import dev.recafmcp.cache.DecompileCache;
 import dev.recafmcp.cache.WorkspaceRevisionTracker;
 import dev.recafmcp.util.ClassResolver;
 import dev.recafmcp.util.ErrorHelper;
+import dev.recafmcp.util.MethodSourceExtractor;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.Tool;
@@ -23,8 +24,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * MCP tool provider for decompilation operations.
@@ -66,7 +65,8 @@ public class DecompilerToolProvider extends AbstractToolProvider {
 				.name("decompile-class")
 				.description("Decompile a JVM class to Java source code using the active decompiler")
 				.inputSchema(createSchema(
-						Map.of("className", stringParam("Fully qualified class name (dot or slash notation)")),
+						Map.of("className", stringParam("Fully qualified class name (dot or slash notation)"),
+								"startLine", START_LINE_PARAM, "maxLines", MAX_LINES_PARAM),
 						List.of("className")
 				))
 				.build();
@@ -92,11 +92,7 @@ public class DecompilerToolProvider extends AbstractToolProvider {
 				return createErrorResult("Decompilation failed for class '" + className + "': " + e.getMessage());
 			}
 
-			LinkedHashMap<String, Object> result = new LinkedHashMap<>();
-			result.put("className", jvmClassInfo.getName());
-			result.put("decompiler", decompilerManager.getTargetJvmDecompiler().getName());
-			result.put("source", source);
-			return createJsonResult(result);
+			return createSourceResult(jvmClassInfo.getName() + ", " + decompilerManager.getTargetJvmDecompiler().getName(), source, args);
 		});
 	}
 
@@ -105,12 +101,13 @@ public class DecompilerToolProvider extends AbstractToolProvider {
 	private void registerDecompileMethod() {
 		Tool tool = Tool.builder()
 				.name("decompile-method")
-				.description("Decompile a specific method from a JVM class. Decompiles the full class then extracts the method source.")
+				.description("Decompile the class and return only the named method. Use <init> for constructors, <clinit> for the static initializer. Without a descriptor all overloads are returned.")
 				.inputSchema(createSchema(
 						Map.of(
 								"className", stringParam("Fully qualified class name (dot or slash notation)"),
 								"methodName", stringParam("Name of the method to extract"),
-								"methodDescriptor", stringParam("Optional JVM method descriptor to disambiguate overloads (e.g. '(Ljava/lang/String;)V')")
+								"methodDescriptor", stringParam("Optional JVM method descriptor to disambiguate overloads (e.g. '(Ljava/lang/String;)V')"),
+								"startLine", START_LINE_PARAM, "maxLines", MAX_LINES_PARAM
 						),
 						List.of("className", "methodName")
 				))
@@ -138,7 +135,7 @@ public class DecompilerToolProvider extends AbstractToolProvider {
 			} catch (RuntimeException e) {
 				return createErrorResult("Decompilation failed for class '" + className + "': " + e.getMessage());
 			}
-			List<String> methodSources = extractMethodSources(source, methodName);
+			List<String> methodSources = MethodSourceExtractor.extract(source, jvmClassInfo.getName(), methodName);
 
 			if (methodSources.isEmpty()) {
 				return createErrorResult("Method '" + methodName + "' not found in decompiled source of '" + className + "'.");
@@ -152,23 +149,8 @@ public class DecompilerToolProvider extends AbstractToolProvider {
 				}
 			}
 
-			if (methodSources.size() > 1 && methodDescriptor == null) {
-				LinkedHashMap<String, Object> result = new LinkedHashMap<>();
-				result.put("className", jvmClassInfo.getName());
-				result.put("methodName", methodName);
-				result.put("ambiguous", true);
-				result.put("matchCount", methodSources.size());
-				result.put("message", "Multiple methods named '" + methodName + "' found. Provide a methodDescriptor to disambiguate.");
-				result.put("matches", methodSources);
-				return createJsonResult(result);
-			}
-
-			LinkedHashMap<String, Object> result = new LinkedHashMap<>();
-			result.put("className", jvmClassInfo.getName());
-			result.put("methodName", methodName);
-			result.put("decompiler", decompilerManager.getTargetJvmDecompiler().getName());
-			result.put("source", methodSources.getFirst());
-			return createJsonResult(result);
+			return createSourceResult(jvmClassInfo.getName() + "." + methodName + ", " +
+					decompilerManager.getTargetJvmDecompiler().getName(), String.join("\n\n", methodSources), args);
 		});
 	}
 
@@ -279,12 +261,7 @@ public class DecompilerToolProvider extends AbstractToolProvider {
 			}
 			String diff = computeUnifiedDiff(beforeSource, afterSource, className);
 
-			LinkedHashMap<String, Object> result = new LinkedHashMap<>();
-			result.put("className", jvmClassInfo.getName());
-			result.put("decompiler", decompilerManager.getTargetJvmDecompiler().getName());
-			result.put("hasChanges", !beforeSource.equals(afterSource));
-			result.put("diff", diff);
-			return createJsonResult(result);
+			return createSourceResult(jvmClassInfo.getName() + ", " + decompilerManager.getTargetJvmDecompiler().getName(), diff, args);
 		});
 	}
 
@@ -328,97 +305,6 @@ public class DecompilerToolProvider extends AbstractToolProvider {
 	}
 
 	// ---- Helper methods ----
-
-	/**
-	 * Extract method source blocks from decompiled source by searching for
-	 * method declarations matching the given name.
-	 * <p>
-	 * Uses brace counting to find the full method body.
-	 *
-	 * @param source     The full decompiled source of the class.
-	 * @param methodName The method name to search for.
-	 * @return A list of extracted method source blocks.
-	 */
-	private static List<String> extractMethodSources(String source, String methodName) {
-		List<String> results = new ArrayList<>();
-		String[] lines = source.split("\n");
-
-		// Pattern matches method declarations: modifiers, return type, method name, opening paren
-		Pattern methodPattern = Pattern.compile(
-				"\\b" + Pattern.quote(methodName) + "\\s*\\("
-		);
-
-		for (int i = 0; i < lines.length; i++) {
-			Matcher matcher = methodPattern.matcher(lines[i]);
-			if (!matcher.find()) continue;
-
-			// Check this looks like a method declaration (not a method call)
-			// Method declarations typically have modifiers/return type before the name
-			String trimmed = lines[i].trim();
-			if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) {
-				continue; // Skip comments
-			}
-
-			// Look for method declaration characteristics:
-			// Should not start with a dot (method call on object)
-			// Should not be inside a string or simple statement
-			int nameIdx = lines[i].indexOf(methodName);
-			if (nameIdx > 0) {
-				char before = lines[i].charAt(nameIdx - 1);
-				if (before == '.') continue; // This is a method call, not declaration
-			}
-
-			// Extract the method body by counting braces
-			StringBuilder methodSource = new StringBuilder();
-			int braceCount = 0;
-			boolean foundOpenBrace = false;
-			boolean started = false;
-
-			// Include any annotations/comments above the method declaration
-			int startLine = i;
-			while (startLine > 0) {
-				String prev = lines[startLine - 1].trim();
-				if (prev.startsWith("@") || prev.startsWith("//") || prev.startsWith("/*")
-						|| prev.startsWith("*") || prev.startsWith("*/") || prev.isEmpty()) {
-					startLine--;
-				} else {
-					break;
-				}
-			}
-
-			for (int j = startLine; j < lines.length; j++) {
-				String line = lines[j];
-				methodSource.append(line).append('\n');
-
-				for (int c = 0; c < line.length(); c++) {
-					char ch = line.charAt(c);
-					if (ch == '{') {
-						braceCount++;
-						foundOpenBrace = true;
-						started = true;
-					} else if (ch == '}') {
-						braceCount--;
-					}
-				}
-
-				if (started && foundOpenBrace && braceCount == 0) {
-					results.add(methodSource.toString().stripTrailing());
-					break;
-				}
-
-				// Handle abstract/interface methods with no body (ends with ';')
-				if (!foundOpenBrace && j >= i) {
-					String t = line.trim();
-					if (t.endsWith(";")) {
-						results.add(methodSource.toString().stripTrailing());
-						break;
-					}
-				}
-			}
-		}
-
-		return results;
-	}
 
 	/**
 	 * Filter extracted method sources by attempting to match a JVM descriptor

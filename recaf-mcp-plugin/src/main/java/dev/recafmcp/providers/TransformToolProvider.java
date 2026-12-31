@@ -96,7 +96,7 @@ public class TransformToolProvider extends AbstractToolProvider {
 				entry.put("className", clazz.getName());
 				try {
 					JvmClassTransformer instance = transformationManager.newJvmTransformer(clazz);
-					entry.put("name", instance.name());
+					entry.put("name", instance.identifier());
 
 					// Include dependency/ordering info if present
 					Set<Class<? extends ClassTransformer>> deps = instance.dependencies();
@@ -435,7 +435,7 @@ public class TransformToolProvider extends AbstractToolProvider {
 	}
 
 	/**
-	 * Resolve a transformer class by its human-readable name (from {@link ClassTransformer#name()})
+	 * Resolve a transformer class by its human-readable name (from {@link ClassTransformer#identifier()})
 	 * or by its simple class name.
 	 *
 	 * @param name the transformer name to look up
@@ -447,11 +447,11 @@ public class TransformToolProvider extends AbstractToolProvider {
 		Set<Class<? extends JvmClassTransformer>> allTransformers =
 				transformationManager.getJvmClassTransformers();
 
-		// First pass: match by ClassTransformer.name() (case-insensitive)
+		// First pass: match by ClassTransformer.identifier() (case-insensitive)
 		for (Class<? extends JvmClassTransformer> clazz : allTransformers) {
 			try {
 				JvmClassTransformer instance = transformationManager.newJvmTransformer(clazz);
-				if (instance.name().equalsIgnoreCase(name)) {
+				if (instance.identifier().equalsIgnoreCase(name)) {
 					return clazz;
 				}
 			} catch (TransformationException e) {
@@ -589,7 +589,7 @@ public class TransformToolProvider extends AbstractToolProvider {
 		for (Class<? extends JvmClassTransformer> clazz : transformationManager.getJvmClassTransformers()) {
 			try {
 				JvmClassTransformer instance = transformationManager.newJvmTransformer(clazz);
-				available.add(instance.name());
+				available.add(instance.identifier());
 			} catch (TransformationException e) {
 				available.add(clazz.getSimpleName() + " (instantiation failed)");
 			}

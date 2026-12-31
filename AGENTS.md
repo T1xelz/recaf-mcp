@@ -1,6 +1,6 @@
 ## Project Overview
 
-MCP (Model Context Protocol) server plugin for [Recaf](https://github.com/Col-E/Recaf), enabling AI agents to perform Java reverse engineering tasks. 68 tools across 13 categories.
+MCP (Model Context Protocol) server plugin for [Recaf](https://github.com/Col-E/Recaf), enabling AI agents to perform Java reverse engineering tasks. 72 tools, 4 of them listed over MCP and the rest reached through `call-tools`.
 
 - Repo: https://github.com/tha23rd/recaf-mcp (private)
 - Recaf: https://github.com/Col-E/Recaf
@@ -11,7 +11,7 @@ MCP (Model Context Protocol) server plugin for [Recaf](https://github.com/Col-E/
 - **recaf-mcp-plugin/** — Java Recaf plugin with embedded Jetty HTTP server + MCP SDK
 - **recaf-mcp-bridge/** — Python stdio-to-HTTP bridge for tools needing stdin/stdout
 - Plugin runs inside Recaf's JVM, exposes Streamable HTTP endpoint at `localhost:8085/mcp`
-- Shadow JAR shades Jetty, MCP SDK, and TOON into the plugin JAR
+- The plugin JAR holds bootstrap classes (`RecafMcpPlugin`) and a nested runtime JAR (`McpRuntime`, providers, shaded Jetty, MCP SDK, TOON) loaded by its own class loader
 
 ## Build & Test
 

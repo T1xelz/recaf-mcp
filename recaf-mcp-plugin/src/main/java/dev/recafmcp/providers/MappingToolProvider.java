@@ -3,17 +3,20 @@ package dev.recafmcp.providers;
 import dev.recafmcp.cache.WorkspaceRevisionTracker;
 import dev.recafmcp.util.ClassResolver;
 import dev.recafmcp.util.ErrorHelper;
+import dev.recafmcp.util.SafeRemapper;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.spec.McpSchema.Tool;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.LocalVariableNode;
 import org.slf4j.Logger;
 import software.coley.recaf.analytics.logging.Logging;
 import software.coley.recaf.info.ClassInfo;
 import software.coley.recaf.info.JvmClassInfo;
-import software.coley.recaf.info.member.MethodMember;
 import software.coley.recaf.path.ClassPathNode;
+import software.coley.recaf.services.inheritance.InheritanceGraphService;
 import software.coley.recaf.services.mapping.IntermediateMappings;
 import software.coley.recaf.services.mapping.MappingApplierService;
-import software.coley.recaf.services.mapping.MappingResults;
 import software.coley.recaf.services.mapping.Mappings;
 import software.coley.recaf.services.mapping.aggregate.AggregateMappingManager;
 import software.coley.recaf.services.mapping.aggregate.AggregatedMappings;
@@ -23,6 +26,8 @@ import software.coley.recaf.services.mapping.format.MappingFormatManager;
 import software.coley.recaf.services.workspace.WorkspaceManager;
 import software.coley.recaf.workspace.model.Workspace;
 
+import java.util.HashSet;
+import software.coley.recaf.info.member.ClassMember;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,6 +45,7 @@ public class MappingToolProvider extends AbstractToolProvider {
 	private static final Logger logger = Logging.get(MappingToolProvider.class);
 
 	private final MappingApplierService mappingApplierService;
+	private final InheritanceGraphService inheritanceGraphService;
 	private final AggregateMappingManager aggregateMappingManager;
 	private final MappingFormatManager mappingFormatManager;
 	private final WorkspaceRevisionTracker revisionTracker;
@@ -47,11 +53,13 @@ public class MappingToolProvider extends AbstractToolProvider {
 	public MappingToolProvider(McpSyncServer server,
 	                           WorkspaceManager workspaceManager,
 	                           MappingApplierService mappingApplierService,
+	                           InheritanceGraphService inheritanceGraphService,
 	                           AggregateMappingManager aggregateMappingManager,
 	                           MappingFormatManager mappingFormatManager,
 	                           WorkspaceRevisionTracker revisionTracker) {
 		super(server, workspaceManager);
 		this.mappingApplierService = mappingApplierService;
+		this.inheritanceGraphService = inheritanceGraphService;
 		this.aggregateMappingManager = aggregateMappingManager;
 		this.mappingFormatManager = mappingFormatManager;
 		this.revisionTracker = revisionTracker;
@@ -63,6 +71,7 @@ public class MappingToolProvider extends AbstractToolProvider {
 		registerRenameMethod();
 		registerRenameField();
 		registerRenameVariable();
+		registerRenameBatch();
 		registerMappingApply();
 		registerMappingExport();
 		registerMappingListFormats();
@@ -102,8 +111,7 @@ public class MappingToolProvider extends AbstractToolProvider {
 			IntermediateMappings mappings = new IntermediateMappings();
 			mappings.addClass(resolvedOldName, normalizedNew);
 
-			MappingResults results = mappingApplierService.inWorkspace(workspace).applyToPrimaryResource(mappings);
-			results.apply();
+			SafeRemapper.apply(mappingApplierService, inheritanceGraphService, workspace, mappings);
 			markWorkspaceMutated(workspace);
 
 			LinkedHashMap<String, Object> result = new LinkedHashMap<>();
@@ -147,11 +155,15 @@ public class MappingToolProvider extends AbstractToolProvider {
 
 			String resolvedClassName = pathNode.getValue().getName();
 
+			if (pathNode.getValue().getDeclaredMethod(methodName, methodDescriptor) == null) {
+				return createErrorResult("Method '" + methodName + "' with descriptor '" + methodDescriptor +
+						"' not found in class '" + resolvedClassName + "'.");
+			}
+
 			IntermediateMappings mappings = new IntermediateMappings();
 			mappings.addMethod(resolvedClassName, methodDescriptor, methodName, newName);
 
-			MappingResults results = mappingApplierService.inWorkspace(workspace).applyToPrimaryResource(mappings);
-			results.apply();
+			SafeRemapper.apply(mappingApplierService, inheritanceGraphService, workspace, mappings);
 			markWorkspaceMutated(workspace);
 
 			LinkedHashMap<String, Object> result = new LinkedHashMap<>();
@@ -197,11 +209,15 @@ public class MappingToolProvider extends AbstractToolProvider {
 
 			String resolvedClassName = pathNode.getValue().getName();
 
+			if (pathNode.getValue().getDeclaredField(fieldName, fieldDescriptor) == null) {
+				return createErrorResult("Field '" + fieldName + "' with descriptor '" + fieldDescriptor +
+						"' not found in class '" + resolvedClassName + "'.");
+			}
+
 			IntermediateMappings mappings = new IntermediateMappings();
 			mappings.addField(resolvedClassName, fieldDescriptor, fieldName, newName);
 
-			MappingResults results = mappingApplierService.inWorkspace(workspace).applyToPrimaryResource(mappings);
-			results.apply();
+			SafeRemapper.apply(mappingApplierService, inheritanceGraphService, workspace, mappings);
 			markWorkspaceMutated(workspace);
 
 			LinkedHashMap<String, Object> result = new LinkedHashMap<>();
@@ -233,84 +249,191 @@ public class MappingToolProvider extends AbstractToolProvider {
 				))
 				.build();
 		registerTool(tool, (exchange, args) -> {
-			String className = getString(args, "className");
-			String methodName = getString(args, "methodName");
-			String methodDescriptor = getString(args, "methodDescriptor");
-			String oldName = getString(args, "oldName");
-			String newName = getString(args, "newName");
 			Workspace workspace = requireWorkspace();
-
-			String normalizedClass = ClassResolver.normalizeClassName(className);
-
-			// Verify the class exists
-			ClassPathNode pathNode = ClassResolver.resolveClass(workspace, normalizedClass);
-			if (pathNode == null) {
-				return createErrorResult(ErrorHelper.classNotFound(normalizedClass, workspace));
-			}
-
-			ClassInfo classInfo = pathNode.getValue();
-			String resolvedClassName = classInfo.getName();
-
-			// Verify the method exists and try to find the variable index
-			MethodMember method = classInfo.getDeclaredMethod(methodName, methodDescriptor);
-			if (method == null) {
-				return createErrorResult("Method '" + methodName + methodDescriptor +
-						"' not found in class '" + resolvedClassName + "'.");
-			}
-
-			// Find variable index from the local variable table
-			int varIndex = -1;
-			String varDesc = null;
-			var localVars = method.getLocalVariables();
-			if (localVars != null) {
-				for (var lv : localVars) {
-					if (lv.getName().equals(oldName)) {
-						varIndex = lv.getIndex();
-						varDesc = lv.getDescriptor();
-						break;
-					}
-				}
-			}
-
-			if (varIndex < 0) {
-				return createErrorResult("Local variable '" + oldName + "' not found in method '" +
-						methodName + methodDescriptor + "'. The class may not have debug information " +
-						"(local variable table). Available variables: " + formatLocalVars(localVars));
-			}
-
-			// Apply variable mapping: addVariable(owner, methodName, methodDesc, varDesc, oldName, index, newName)
 			IntermediateMappings mappings = new IntermediateMappings();
-			mappings.addVariable(resolvedClassName, methodName, methodDescriptor,
-					varDesc, oldName, varIndex, newName);
-
-			MappingResults results = mappingApplierService.inWorkspace(workspace).applyToPrimaryResource(mappings);
-			results.apply();
+			addRename(workspace, mappings, Map.of(
+					"type", "variable",
+					"className", getString(args, "className"),
+					"name", getString(args, "methodName"),
+					"descriptor", getString(args, "methodDescriptor"),
+					"variable", getString(args, "oldName"),
+					"newName", getString(args, "newName")
+			), new HashSet<>(), new HashSet<>());
+			SafeRemapper.apply(mappingApplierService, inheritanceGraphService, workspace, mappings);
 			markWorkspaceMutated(workspace);
-
-			LinkedHashMap<String, Object> result = new LinkedHashMap<>();
-			result.put("status", "renamed");
-			result.put("className", resolvedClassName);
-			result.put("methodName", methodName);
-			result.put("methodDescriptor", methodDescriptor);
-			result.put("oldVariableName", oldName);
-			result.put("newVariableName", newName);
-			result.put("variableIndex", varIndex);
-			return createJsonResult(result);
+			return createTextResult("Renamed variable " + getString(args, "oldName") + " to " + getString(args, "newName"));
 		});
 	}
 
-	/**
-	 * Format local variable list for error messages.
-	 */
-	private static String formatLocalVars(List<? extends software.coley.recaf.info.member.LocalVariable> vars) {
-		if (vars == null || vars.isEmpty()) return "(none - no debug info)";
-		StringBuilder sb = new StringBuilder();
-		for (var lv : vars) {
-			if (!sb.isEmpty()) sb.append(", ");
-			sb.append(lv.getName()).append(" (index=").append(lv.getIndex())
-					.append(", desc=").append(lv.getDescriptor()).append(")");
+	// ---- rename-batch ----
+
+	private void registerRenameBatch() {
+		Tool tool = Tool.builder()
+				.name("rename-batch")
+				.description("Rename many classes, methods, fields and variables in one pass, much faster than single renames. " +
+						"Every entry refers to names as they are before the batch, even when its class is renamed too. " +
+						"For a record component rename both its field and its accessor method. " +
+						"All entries are validated first and nothing is applied if any is invalid.")
+				.inputSchema(createSchema(
+						Map.of("renames", objectArrayParam(
+								"Items {type, className, name?, descriptor?, newName, variable?}. type is class, method, field or " +
+										"variable. className is the class itself or the owner. name and descriptor identify the member " +
+										"(for a variable, its method); descriptor may be omitted if the name is not overloaded. " +
+										"variable is the current variable name. A class newName without a package keeps the package.",
+								Map.of(
+										"type", stringEnumParam("Kind", List.of("class", "method", "field", "variable")),
+										"className", stringParam("Class or owner"),
+										"name", stringParam("Member name"),
+										"descriptor", stringParam("Member descriptor"),
+										"variable", stringParam("Variable name"),
+										"newName", stringParam("New name")
+								),
+								List.of("type", "className", "newName"))),
+						List.of("renames")
+				))
+				.build();
+		registerTool(tool, (exchange, args) -> {
+			Workspace workspace = requireWorkspace();
+			if (!(args.get("renames") instanceof List<?> renames) || renames.isEmpty()) {
+				throw new IllegalArgumentException("'renames' must be a non-empty array");
+			}
+
+			IntermediateMappings mappings = new IntermediateMappings();
+			List<String> problems = new ArrayList<>();
+			Set<String> sources = new HashSet<>();
+			Set<String> targets = new HashSet<>();
+			for (int i = 0; i < renames.size(); i++) {
+				try {
+					if (!(renames.get(i) instanceof Map<?, ?> raw)) {
+						throw new IllegalArgumentException("must be an object");
+					}
+					Map<String, Object> rename = new LinkedHashMap<>();
+					raw.forEach((key, value) -> rename.put(String.valueOf(key), value));
+					addRename(workspace, mappings, rename, sources, targets);
+				} catch (IllegalArgumentException e) {
+					problems.add("renames[" + i + "]: " + e.getMessage().strip());
+				}
+			}
+			if (!problems.isEmpty()) {
+				return createErrorResult("Nothing was renamed, " + problems.size() + " invalid:\n" + String.join("\n", problems));
+			}
+
+			SafeRemapper.apply(mappingApplierService, inheritanceGraphService, workspace, mappings);
+			markWorkspaceMutated(workspace);
+			return createTextResult("Renamed " + mappings.getClasses().size() + " classes, " +
+					countMethodMappings(mappings) + " methods, " + countFieldMappings(mappings) + " fields, " +
+					countVariableMappings(mappings) + " variables");
+		});
+	}
+
+	private static void addRename(Workspace workspace, IntermediateMappings mappings, Map<String, Object> rename,
+	                              Set<String> sources, Set<String> targets) {
+		String type = getString(rename, "type");
+		String className = getString(rename, "className");
+		String newName = getString(rename, "newName").strip();
+		ClassPathNode path = ClassResolver.resolveClass(workspace, className);
+		if (path == null) {
+			throw new IllegalArgumentException(ErrorHelper.classNotFound(className, workspace));
 		}
-		return sb.toString();
+		if (newName.isEmpty()) {
+			throw new IllegalArgumentException("newName is empty");
+		}
+		ClassInfo owner = path.getValue();
+		String ownerName = owner.getName();
+		String source;
+		String target;
+		switch (type) {
+			case "class" -> {
+				String newClass = ClassResolver.normalizeClassName(newName);
+				if (newClass.indexOf('/') < 0 && ownerName.indexOf('/') >= 0) {
+					newClass = ownerName.substring(0, ownerName.lastIndexOf('/') + 1) + newClass;
+				}
+				if (!newClass.equals(ownerName) && workspace.findClass(newClass) != null) {
+					throw new IllegalArgumentException("class '" + newClass + "' already exists");
+				}
+				source = "class " + ownerName;
+				target = "class " + newClass;
+				mappings.addClass(ownerName, newClass);
+			}
+			case "method" -> {
+				ClassMember method = findMember(owner, owner.getMethods(), rename);
+				if (owner.getDeclaredMethod(newName, method.getDescriptor()) != null) {
+					throw new IllegalArgumentException("method '" + newName + method.getDescriptor() + "' already exists");
+				}
+				source = "method " + ownerName + "." + method.getName() + method.getDescriptor();
+				target = "method " + ownerName + "." + newName + method.getDescriptor();
+				mappings.addMethod(ownerName, method.getDescriptor(), method.getName(), newName);
+			}
+			case "field" -> {
+				ClassMember field = findMember(owner, owner.getFields(), rename);
+				if (owner.getDeclaredField(newName, field.getDescriptor()) != null) {
+					throw new IllegalArgumentException("field '" + newName + "' already exists");
+				}
+				source = "field " + ownerName + "." + field.getName() + " " + field.getDescriptor();
+				target = "field " + ownerName + "." + newName + " " + field.getDescriptor();
+				mappings.addField(ownerName, field.getDescriptor(), field.getName(), newName);
+			}
+			case "variable" -> {
+				ClassMember method = findMember(owner, owner.getMethods(), rename);
+				String variableName = getString(rename, "variable");
+				List<LocalVariableNode> variables = readVariables(owner, method);
+				List<LocalVariableNode> matches = variables.stream().filter(v -> v.name.equals(variableName)).toList();
+				if (matches.isEmpty()) {
+					throw new IllegalArgumentException("variable '" + variableName + "' not found. Available: " +
+							(variables.isEmpty() ? "none, the class has no debug info"
+									: variables.stream().map(v -> v.name).distinct().toList()));
+				}
+				if (variables.stream().anyMatch(v -> v.name.equals(newName))) {
+					throw new IllegalArgumentException("variable '" + newName + "' already exists");
+				}
+				String scope = "variable " + ownerName + "." + method.getName() + method.getDescriptor() + " ";
+				source = scope + variableName;
+				target = scope + newName;
+				// One name may cover several scopes, each with its own slot
+				for (LocalVariableNode variable : matches) {
+					mappings.addVariable(ownerName, method.getName(), method.getDescriptor(),
+							variable.desc, variableName, variable.index, newName);
+				}
+			}
+			default -> throw new IllegalArgumentException("unknown type '" + type + "'");
+		}
+		if (!sources.add(source)) {
+			throw new IllegalArgumentException(source + " is renamed twice");
+		}
+		if (!targets.add(target)) {
+			throw new IllegalArgumentException("two entries produce " + target);
+		}
+	}
+
+	private static ClassMember findMember(ClassInfo owner, List<? extends ClassMember> members, Map<String, Object> rename) {
+		String name = getString(rename, "name");
+		String descriptor = getOptionalString(rename, "descriptor", null);
+		List<? extends ClassMember> named = members.stream().filter(m -> m.getName().equals(name)).toList();
+		List<? extends ClassMember> matches = named.stream()
+				.filter(m -> descriptor == null || m.getDescriptor().equals(descriptor)).toList();
+		if (matches.size() == 1) {
+			return matches.getFirst();
+		}
+		List<String> descriptors = named.stream().map(ClassMember::getDescriptor).toList();
+		throw new IllegalArgumentException("'" + name + "' in '" + owner.getName() + "' " +
+				(matches.isEmpty() ? "not found" : "is ambiguous") +
+				(descriptors.isEmpty() ? "" : ", existing descriptors: " + descriptors));
+	}
+
+	/**
+	 * Read from bytecode because Recaf's class model leaves out debug info.
+	 */
+	private static List<LocalVariableNode> readVariables(ClassInfo owner, ClassMember method) {
+		if (!owner.isJvmClass()) {
+			throw new IllegalArgumentException("'" + owner.getName() + "' is not a JVM class");
+		}
+		ClassNode node = new ClassNode();
+		new ClassReader(owner.asJvmClass().getBytecode()).accept(node, ClassReader.SKIP_FRAMES);
+		return node.methods.stream()
+				.filter(m -> m.name.equals(method.getName()) && m.desc.equals(method.getDescriptor()))
+				.filter(m -> m.localVariables != null)
+				.flatMap(m -> m.localVariables.stream())
+				.toList();
 	}
 
 	// ---- mapping-apply ----
@@ -355,8 +478,7 @@ public class MappingToolProvider extends AbstractToolProvider {
 			}
 
 			// Apply the parsed mappings
-			MappingResults results = mappingApplierService.inWorkspace(workspace).applyToPrimaryResource(parsedMappings);
-			results.apply();
+			SafeRemapper.apply(mappingApplierService, inheritanceGraphService, workspace, parsedMappings);
 			markWorkspaceMutated(workspace);
 
 			// Build summary of what was mapped

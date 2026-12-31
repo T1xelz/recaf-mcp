@@ -12,7 +12,7 @@ import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.MethodNode;
 import software.coley.recaf.services.search.match.StringPredicate;
 import software.coley.recaf.services.search.query.InstructionQuery;
-import software.coley.recaf.util.BlwUtil;
+import me.darknet.assembler.backend.jvm.printer.JvmPrinterUtil;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -79,7 +79,7 @@ class InstructionSequenceSearchTest {
 	@Test
 	void patternCompilation_nullInputThrowsNpe() {
 		// StringPredicate.match() requires non-null text (enforced by Objects.requireNonNull)
-		// This is correct behavior since BlwUtil.toString() never returns null
+		// This is correct behavior since JvmPrinterUtil.toString() never returns null
 		String patternStr = "test";
 		Pattern compiled = Pattern.compile(patternStr, Pattern.CASE_INSENSITIVE);
 		StringPredicate predicate = new StringPredicate("regex-partial",
@@ -202,7 +202,7 @@ class InstructionSequenceSearchTest {
 		for (int i = 0; i < instructions.size(); i++) {
 			AbstractInsnNode insn = instructions.get(i);
 			if (insn.getOpcode() >= 0) {
-				insnTexts.add(BlwUtil.toString(insn));
+				insnTexts.add(JvmPrinterUtil.toString(insn));
 			}
 		}
 
@@ -235,7 +235,7 @@ class InstructionSequenceSearchTest {
 		for (int i = 0; i < instructions.size(); i++) {
 			AbstractInsnNode insn = instructions.get(i);
 			if (insn.getOpcode() >= 0) {
-				insnTexts.add(BlwUtil.toString(insn));
+				insnTexts.add(JvmPrinterUtil.toString(insn));
 			}
 		}
 
@@ -285,7 +285,7 @@ class InstructionSequenceSearchTest {
 		InsnList instructions = checkMethod.instructions;
 		List<String> allTexts = new ArrayList<>();
 		for (int i = 0; i < instructions.size(); i++) {
-			allTexts.add(BlwUtil.toString(instructions.get(i)));
+			allTexts.add(JvmPrinterUtil.toString(instructions.get(i)));
 		}
 
 		boolean foundMatch = false;
@@ -329,7 +329,7 @@ class InstructionSequenceSearchTest {
 		InsnList instructions = greetMethod.instructions;
 		List<String> allTexts = new ArrayList<>();
 		for (int i = 0; i < instructions.size(); i++) {
-			allTexts.add(BlwUtil.toString(instructions.get(i)));
+			allTexts.add(JvmPrinterUtil.toString(instructions.get(i)));
 		}
 
 		boolean foundMatch = false;
@@ -373,7 +373,7 @@ class InstructionSequenceSearchTest {
 		InsnList instructions = greetMethod.instructions;
 		int matchCount = 0;
 		for (int i = 0; i < instructions.size(); i++) {
-			String text = BlwUtil.toString(instructions.get(i));
+			String text = JvmPrinterUtil.toString(instructions.get(i));
 			if (predicates.get(0).match(text)) {
 				matchCount++;
 			}

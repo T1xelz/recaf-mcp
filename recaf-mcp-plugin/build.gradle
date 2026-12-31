@@ -5,11 +5,11 @@ plugins {
 }
 
 group = 'dev.recafmcp'
-version = '0.2.0'
+version = '0.3.0'
 
 ext {
     // Recaf snapshot version (commit hash from JitPack)
-    recafVersion = '34802966f9'
+    recafVersion = '7c8b7a0470'
     recafSnapshots = true
 
     pluginMainClass = 'dev.recafmcp.RecafMcpPlugin'
@@ -33,6 +33,7 @@ java {
 repositories {
     mavenLocal()
     mavenCentral()
+    google()
     maven { url 'https://jitpack.io' }
 }
 
@@ -62,10 +63,17 @@ configurations {
 // SSVM requires Gradle 7.3 + Java 11 (Lombok 1.18.24 is incompatible with Java 25),
 // so we invoke it as an external process rather than using composite builds.
 tasks.register('buildSsvm', Exec) {
-    def java11Home = System.getenv('JAVA_11_HOME') ?: '/usr/lib/jvm/java-11-openjdk-amd64'
+    // JDK 11 and 17 both work; JAVA_11_HOME wins when set.
+    def isWindows = System.getProperty('os.name', '').toLowerCase().contains('win')
+    def ssvmJavaHome = System.getenv('JAVA_11_HOME')
+    if (!ssvmJavaHome && isWindows) {
+        ssvmJavaHome = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(17)
+        }.get().metadata.installationPath.asFile.absolutePath
+    }
     workingDir ssvmDir
-    environment 'JAVA_HOME', java11Home
-    commandLine "${ssvmDir}/gradlew", 'jar', '--no-daemon'
+    environment 'JAVA_HOME', ssvmJavaHome ?: '/usr/lib/jvm/java-11-openjdk-amd64'
+    commandLine "${ssvmDir}/${isWindows ? 'gradlew.bat' : 'gradlew'}", 'jar', '--no-daemon'
 
     inputs.dir("${ssvmDir}/ssvm-core/src")
     inputs.dir("${ssvmDir}/ssvm-invoke/src")
@@ -102,12 +110,14 @@ dependencies {
 
     // SSVM - sandboxed JVM bytecode execution engine (built from source submodule)
     // The JARs are built by the buildSsvm task; shade includes them in the shadow JAR.
-    // Transitive deps ASM, SLF4J, and jlinker are provided by Recaf at runtime.
+    // Transitive deps ASM and SLF4J are provided by Recaf at runtime.
     shade files(
         "${ssvmDir}/ssvm-core/build/libs/ssvm-core-${ssvmVersion}.jar",
         "${ssvmDir}/ssvm-invoke/build/libs/ssvm-invoke-${ssvmVersion}.jar",
         "${ssvmDir}/ssvm-io/build/libs/ssvm-io-${ssvmVersion}.jar",
     )
+    // SSVM needs the old jlinker API, Recaf ships an incompatible newer one
+    shade 'com.github.xxDark:jlinker:1.0.7'
     // SSVM's CAFED00D dep uses package me.coley.cafedude (different from Recaf's software.coley.cafedude)
     shade 'com.github.Col-E:CAFED00D:1.10.2'
 
@@ -129,6 +139,7 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    maxParallelForks = Math.max(1, Math.min(4, Runtime.runtime.availableProcessors().intdiv(4)))
     // Byte Buddy in Mockito 5.x does not officially support Java 25 yet.
     // The experimental flag allows mocking interfaces that extend JDK types
     // (e.g., JvmClassBundle extends Map).
@@ -178,12 +189,20 @@ tasks.register('setupServiceEntry') {
     }
 }
 
-// Shadow JAR: bundle MCP SDK, Jetty, and TOON into the plugin JAR
+// Classes that Recaf itself loads. Everything else goes into the nested runtime JAR,
+// see RecafMcpPlugin for the reason.
+def bootstrapClasses = ['RecafMcpPlugin', 'RecafServices', 'PluginRuntime', 'BuildConfig']
+        .collect { "dev/recafmcp/${it}.class".toString() }
+
+// Runtime JAR: the server with the MCP SDK, Jetty, and TOON bundled
 // Excludes Recaf's own dependencies (they're on the classpath at runtime)
 shadowJar {
     dependsOn 'buildSsvm'
     configurations = [project.configurations.shade]
-    archiveClassifier.set('')
+    archiveClassifier.set('runtime')
+    destinationDirectory = layout.buildDirectory.dir('runtime')
+    exclude bootstrapClasses
+    finalizedBy 'pluginJar'
 
     // Relocate to avoid classpath conflicts
     relocate 'org.eclipse.jetty', 'dev.recafmcp.shadow.jetty'
@@ -191,19 +210,27 @@ shadowJar {
     relocate 'dev.toonformat', 'dev.recafmcp.shadow.toon'
 
     // SSVM relocation - shade SSVM classes and its old CAFED00D dependency.
-    // ASM, SLF4J, and jlinker are NOT relocated since Recaf provides compatible versions at runtime.
+    // ASM and SLF4J are NOT relocated since Recaf provides compatible versions at runtime.
     relocate 'dev.xdark.ssvm', 'dev.recafmcp.shadow.ssvm'
+    relocate 'dev.xdark.jlinker', 'dev.recafmcp.shadow.jlinker'
     relocate 'me.coley.cafedude', 'dev.recafmcp.shadow.ssvm.cafedude'
 
-    from(tasks.named('setupServiceEntry'))
-
     mergeServiceFiles()
+}
+
+// The installable plugin: bootstrap classes plus the runtime JAR as an opaque resource
+tasks.register('pluginJar', Jar) {
+    from(sourceSets.main.output.classesDirs) { include bootstrapClasses }
+    from(tasks.named('setupServiceEntry'))
+    from(tasks.named('shadowJar').flatMap { it.archiveFile }) {
+        rename { 'recaf-mcp-runtime.bin' }
+    }
 }
 
 // Make the default jar task produce the shadow jar
 jar.enabled = false
 tasks.named('build').configure {
-    dependsOn shadowJar
+    dependsOn 'pluginJar'
 }
 
 // Run Recaf with plugin loaded.
@@ -213,7 +240,7 @@ tasks.named('build').configure {
 // JavaFX JARs from the Gradle cache are added to --module-path since the
 // Homebrew/standard JDK does not bundle JavaFX.
 tasks.register('runRecaf', JavaExec) {
-    dependsOn 'shadowJar'
+    dependsOn 'pluginJar'
     def recafJar = file('run/recaf.jar')
     classpath = files(recafJar)
     mainClass = 'software.coley.recaf.Main'
@@ -235,7 +262,7 @@ tasks.register('runRecaf', JavaExec) {
         }
         def pluginsDir = new File(recafDir, 'plugins')
         pluginsDir.mkdirs()
-        def currentPluginJar = tasks.named('shadowJar').get().archiveFile.get().asFile
+        def currentPluginJar = tasks.named('pluginJar').get().archiveFile.get().asFile
         def pluginJarPrefix = "${project.name}-"
         pluginsDir.eachFile { file ->
             if (!file.isFile()) return

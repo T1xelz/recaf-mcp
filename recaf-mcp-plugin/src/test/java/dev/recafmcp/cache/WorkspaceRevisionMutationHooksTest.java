@@ -9,6 +9,7 @@ import io.modelcontextprotocol.server.McpSyncServer;
 import org.junit.jupiter.api.Test;
 import software.coley.recaf.services.assembler.AssemblerPipelineManager;
 import software.coley.recaf.services.compile.JavacCompiler;
+import software.coley.recaf.services.inheritance.InheritanceGraphService;
 import software.coley.recaf.services.mapping.MappingApplierService;
 import software.coley.recaf.services.mapping.aggregate.AggregateMappingManager;
 import software.coley.recaf.services.mapping.format.MappingFormatManager;
@@ -80,6 +81,7 @@ class WorkspaceRevisionMutationHooksTest {
 				mock(McpSyncServer.class),
 				mock(WorkspaceManager.class),
 				mock(MappingApplierService.class),
+				mock(InheritanceGraphService.class),
 				mock(AggregateMappingManager.class),
 				mock(MappingFormatManager.class),
 				tracker

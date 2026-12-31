@@ -6,6 +6,7 @@ import dev.recafmcp.cache.SearchQueryCache;
 import dev.recafmcp.cache.WorkspaceRevisionTracker;
 import dev.recafmcp.util.ClassResolver;
 import dev.recafmcp.util.PaginationUtil;
+import dev.recafmcp.util.ParallelUtil;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.Tool;
@@ -457,7 +458,7 @@ public class SearchToolProvider extends AbstractToolProvider {
 						Map.ofEntries(
 								Map.entry("patterns", arrayParam("List of regex patterns, one per consecutive instruction. " +
 										"Each pattern is case-insensitive and matched (partial) against JASM-formatted instruction text " +
-										"produced by BlwUtil.toString(). The patterns must match in consecutive order.", "string")),
+										"produced by JvmPrinterUtil.toString(). The patterns must match in consecutive order.", "string")),
 								Map.entry("classFilter", stringParam("Package prefix to filter classes (e.g. 'com.example' or 'com/example'). " +
 										"Only classes whose name starts with this prefix will be searched.")),
 								Map.entry("primaryOnly", boolParam("If true (default), only search classes in the primary resource " +
@@ -548,7 +549,7 @@ public class SearchToolProvider extends AbstractToolProvider {
 				}
 
 				// The result value is the matched instructions joined by newline
-				item.put("matchedInstructions", result.toString());
+				item.put("matchedInstructions", matchText(result));
 
 				matchList.add(item);
 			}
@@ -628,7 +629,6 @@ public class SearchToolProvider extends AbstractToolProvider {
 						if (matchSnippet != null) {
 							item.put("snippet", matchSnippet);
 						}
-						item.put("path", filePathNode.toString());
 						allItems.add(item);
 					}
 				} catch (Exception e) {
@@ -681,15 +681,17 @@ public class SearchToolProvider extends AbstractToolProvider {
 					.limit(maxClasses)
 					.toList();
 
-			for (ClassPathNode cpn : classNodes) {
-				ClassInfo classInfo = cpn.getValue();
-				if (!classInfo.isJvmClass()) continue;
+			// Decompile in parallel up front, the loop below then only reads finished sources
+			List<ParallelUtil.Outcome<String>> sources = ParallelUtil.map(classNodes, cpn ->
+					cpn.getValue().isJvmClass() ? getDecompiledSource(workspace, cpn.getValue().asJvmClass()) : "");
 
-				JvmClassInfo jvmClass = classInfo.asJvmClass();
+			for (int classIndex = 0; classIndex < classNodes.size(); classIndex++) {
+				ClassInfo classInfo = classNodes.get(classIndex).getValue();
+				if (!classInfo.isJvmClass()) continue;
 				searched++;
 
 				try {
-					String source = getDecompiledSource(workspace, jvmClass);
+					String source = sources.get(classIndex).getOrThrow();
 
 					List<Map<String, Object>> lineMatches = new ArrayList<>();
 					String[] lines = source.split("\n");
@@ -798,7 +800,7 @@ public class SearchToolProvider extends AbstractToolProvider {
 	 * @return A filtered stream of {@link ClassPathNode} instances.
 	 */
 	private Stream<ClassPathNode> getFilteredClassStream(Workspace workspace, String classFilter, boolean primaryOnly) {
-		Stream<ClassPathNode> stream = workspace.jvmClassesStream();
+		Stream<ClassPathNode> stream = workspace.jvmClassesStream(false);
 
 		if (primaryOnly) {
 			WorkspaceResource primary = workspace.getPrimaryResource();
@@ -829,17 +831,17 @@ public class SearchToolProvider extends AbstractToolProvider {
 				LinkedHashMap<String, Object> item = new LinkedHashMap<>();
 				PathNode<?> path = result.getPath();
 
-				// Build location info from the path chain
-				item.put("path", path.toString());
+				// Every row has the same keys so TOON can emit one compact table
+				FileInfo file = path.getValueOfType(FileInfo.class);
+				ClassInfo owner = path.getValueOfType(ClassInfo.class);
+				ClassMember member = path.getValueOfType(ClassMember.class);
+				JvmInstructionPathNode insn = path.getPathOfType(org.objectweb.asm.tree.AbstractInsnNode.class);
+				item.put("className", owner != null ? owner.getName() : file != null ? file.getName() : null);
+				item.put("memberName", member != null ? member.getName() : null);
+				item.put("memberDescriptor", member != null ? member.getDescriptor() : null);
+				item.put("instructionIndex", insn != null ? insn.getInstructionIndex() : null);
 
-				// Extract class name if available in path
-				ClassPathNode classNode = path.getPathOfType(ClassInfo.class);
-				if (classNode != null) {
-					item.put("className", classNode.getValue().getName());
-				}
-
-				// Use toString() for match value since getValue() is protected
-				item.put("match", result.toString());
+				item.put("match", matchText(result));
 
 				items.add(item);
 			} catch (Exception e) {
@@ -847,6 +849,15 @@ public class SearchToolProvider extends AbstractToolProvider {
 			}
 		}
 		return items;
+	}
+
+	/**
+	 * {@code Result.getValue()} is protected, so the value is cut out of {@code Result{value=..., path=...}}.
+	 */
+	static String matchText(Result<?> result) {
+		String text = result.toString();
+		int end = text.lastIndexOf(", path=");
+		return text.startsWith("Result{value=") && end > 0 ? text.substring("Result{value=".length(), end) : text;
 	}
 
 	/**

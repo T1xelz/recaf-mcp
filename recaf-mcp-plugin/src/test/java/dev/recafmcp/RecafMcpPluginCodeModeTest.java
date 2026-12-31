@@ -32,8 +32,8 @@ import static org.mockito.Mockito.verify;
 
 class RecafMcpPluginCodeModeTest {
 	@Test
-	void registerCodeModeProvidersOnlyRegistersThreeCodeModeTools() {
-		RecafMcpPlugin plugin = new RecafMcpPlugin(
+	void onlyGatewayToolsAreListedButAllAreRegistered() {
+		McpRuntime runtime = new McpRuntime(new RecafServices(
 				mock(WorkspaceManager.class),
 				mock(DecompilerManager.class),
 				mock(SearchService.class),
@@ -49,21 +49,21 @@ class RecafMcpPluginCodeModeTest {
 				mock(CommentManager.class),
 				mock(TransformationManager.class),
 				mock(TransformationApplierService.class)
-		);
+		));
 
 		McpSyncServer mockServer = mock(McpSyncServer.class);
 		ToolRegistry registry = new ToolRegistry();
 
-		plugin.registerCodeModeProviders(mockServer, registry, new JsonResponseSerializer());
+		runtime.registerProviders(mockServer, registry, new JsonResponseSerializer());
 
 		ArgumentCaptor<SyncToolSpecification> captor = ArgumentCaptor.forClass(SyncToolSpecification.class);
-		verify(mockServer, times(3)).addTool(captor.capture());
+		verify(mockServer, times(4)).addTool(captor.capture());
 
 		Set<String> toolNames = captor.getAllValues().stream()
 				.map(spec -> spec.tool().name())
 				.collect(Collectors.toSet());
 
-		assertEquals(Set.of("search-tools", "describe-recaf-api", "execute-recaf-script"), toolNames);
-		assertEquals(3, registry.size());
+		assertEquals(Set.of("search-tools", "call-tools", "describe-recaf-api", "execute-recaf-script"), toolNames);
+		assertEquals(72, registry.size());
 	}
 }

@@ -59,7 +59,7 @@ public class InheritanceToolProvider extends AbstractToolProvider {
 				.build();
 		registerTool(tool, (exchange, args) -> {
 			Workspace workspace = requireWorkspace();
-			String className = ClassResolver.normalizeClassName(getString(args, "className"));
+			String className = resolveName(workspace, getString(args, "className"));
 
 			InheritanceGraph graph = getInheritanceGraph(workspace);
 			InheritanceVertex vertex = graph.getVertex(className);
@@ -95,7 +95,7 @@ public class InheritanceToolProvider extends AbstractToolProvider {
 				.build();
 		registerTool(tool, (exchange, args) -> {
 			Workspace workspace = requireWorkspace();
-			String className = ClassResolver.normalizeClassName(getString(args, "className"));
+			String className = resolveName(workspace, getString(args, "className"));
 
 			InheritanceGraph graph = getInheritanceGraph(workspace);
 			InheritanceVertex vertex = graph.getVertex(className);
@@ -134,8 +134,8 @@ public class InheritanceToolProvider extends AbstractToolProvider {
 				.build();
 		registerTool(tool, (exchange, args) -> {
 			Workspace workspace = requireWorkspace();
-			String classA = ClassResolver.normalizeClassName(getString(args, "classA"));
-			String classB = ClassResolver.normalizeClassName(getString(args, "classB"));
+			String classA = resolveName(workspace, getString(args, "classA"));
+			String classB = resolveName(workspace, getString(args, "classB"));
 
 			InheritanceGraph graph = getInheritanceGraph(workspace);
 
@@ -160,6 +160,11 @@ public class InheritanceToolProvider extends AbstractToolProvider {
 	}
 
 	// ---- Helpers ----
+
+	private static String resolveName(Workspace workspace, String name) {
+		ClassPathNode path = ClassResolver.resolveClass(workspace, name);
+		return path != null ? path.getValue().getName() : ClassResolver.normalizeClassName(name);
+	}
 
 	/**
 	 * Get or create the inheritance graph for the current workspace.

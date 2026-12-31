@@ -16,18 +16,18 @@ import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
-import software.coley.recaf.util.BlwUtil;
+import me.darknet.assembler.backend.jvm.printer.JvmPrinterUtil;
 
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Tests that BlwUtil.toString(AbstractInsnNode) produces meaningful JASM-formatted
+ * Tests that JvmPrinterUtil.toString(AbstractInsnNode) produces meaningful JASM-formatted
  * instruction text for all instruction types, including InvokeDynamicInsnNode which
  * was previously unsupported by the hand-rolled formatInstruction() method.
  */
-class BlwUtilInstructionFormatTest {
+class JvmInstructionFormatTest {
 
 	@Test
 	void invokevirtual_includesOwnerNameAndDescriptor() {
@@ -37,7 +37,7 @@ class BlwUtilInstructionFormatTest {
 				"println",
 				"(Ljava/lang/String;)V",
 				false);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertNotNull(text);
 		assertFalse(text.isBlank(), "Output should not be blank");
 		// JASM format uses lowercase opcodes
@@ -57,7 +57,7 @@ class BlwUtilInstructionFormatTest {
 				"parseInt",
 				"(Ljava/lang/String;)I",
 				false);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("invokestatic"),
 				"Should contain 'invokestatic', got: " + text);
@@ -72,7 +72,7 @@ class BlwUtilInstructionFormatTest {
 				"java/lang/System",
 				"out",
 				"Ljava/io/PrintStream;");
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("getstatic"),
 				"Should contain 'getstatic', got: " + text);
@@ -89,7 +89,7 @@ class BlwUtilInstructionFormatTest {
 				"com/example/Config",
 				"DEBUG",
 				"Z");
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("putstatic"),
 				"Should contain 'putstatic', got: " + text);
@@ -100,7 +100,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void ldc_stringConstant() {
 		LdcInsnNode insn = new LdcInsnNode("Hello, World!");
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("ldc"),
 				"Should contain 'ldc', got: " + text);
@@ -111,7 +111,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void ldc_intConstant() {
 		LdcInsnNode insn = new LdcInsnNode(42);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.contains("42"),
 				"Should contain the int constant '42', got: " + text);
@@ -120,7 +120,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void ldc_longConstant() {
 		LdcInsnNode insn = new LdcInsnNode(999999999999L);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.contains("999999999999"),
 				"Should contain the long constant, got: " + text);
@@ -129,7 +129,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void ldc_doubleConstant() {
 		LdcInsnNode insn = new LdcInsnNode(3.14);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.contains("3.14"),
 				"Should contain the double constant, got: " + text);
@@ -149,7 +149,7 @@ class BlwUtilInstructionFormatTest {
 				"(Ljava/lang/String;I)Ljava/lang/String;",
 				bsm,
 				"\u0001-\u0001");
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertNotNull(text);
 		assertFalse(text.isBlank(), "InvokeDynamic output should not be blank");
 		// The main bug fix: InvokeDynamicInsnNode must produce meaningful output
@@ -181,7 +181,7 @@ class BlwUtilInstructionFormatTest {
 				Type.getType("(Ljava/lang/Object;)V"),
 				implMethod,
 				Type.getType("(Ljava/lang/String;)V"));
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank(), "Lambda invokedynamic output should not be blank");
 		assertTrue(text.toLowerCase().contains("invokedynamic"),
 				"Should contain 'invokedynamic', got: " + text);
@@ -201,7 +201,7 @@ class BlwUtilInstructionFormatTest {
 				"(Ljava/lang/String;)Ljava/lang/String;",
 				bsm,
 				"\u0001!");
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 
 		// The pattern that would be used by an MCP client searching for string concatenation
 		Pattern pattern = Pattern.compile("invokedynamic.*makeConcatWithConstants", Pattern.CASE_INSENSITIVE);
@@ -213,7 +213,7 @@ class BlwUtilInstructionFormatTest {
 	void jumpInsn_ifle() {
 		LabelNode target = new LabelNode();
 		JumpInsnNode insn = new JumpInsnNode(Opcodes.IFLE, target);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("ifle"),
 				"Should contain 'ifle', got: " + text);
@@ -223,7 +223,7 @@ class BlwUtilInstructionFormatTest {
 	void jumpInsn_goto() {
 		LabelNode target = new LabelNode();
 		JumpInsnNode insn = new JumpInsnNode(Opcodes.GOTO, target);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("goto"),
 				"Should contain 'goto', got: " + text);
@@ -232,7 +232,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void iincInsn_containsVarAndIncrement() {
 		IincInsnNode insn = new IincInsnNode(3, 1);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("iinc"),
 				"Should contain 'iinc', got: " + text);
@@ -241,7 +241,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void typeInsn_new() {
 		TypeInsnNode insn = new TypeInsnNode(Opcodes.NEW, "java/util/ArrayList");
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("new"),
 				"Should contain 'new', got: " + text);
@@ -252,7 +252,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void typeInsn_checkcast() {
 		TypeInsnNode insn = new TypeInsnNode(Opcodes.CHECKCAST, "java/lang/String");
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("checkcast"),
 				"Should contain 'checkcast', got: " + text);
@@ -263,7 +263,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void intInsn_bipush() {
 		IntInsnNode insn = new IntInsnNode(Opcodes.BIPUSH, 100);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("bipush"),
 				"Should contain 'bipush', got: " + text);
@@ -274,7 +274,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void intInsn_sipush() {
 		IntInsnNode insn = new IntInsnNode(Opcodes.SIPUSH, 30000);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("sipush"),
 				"Should contain 'sipush', got: " + text);
@@ -285,7 +285,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void varInsn_aload() {
 		VarInsnNode insn = new VarInsnNode(Opcodes.ALOAD, 0);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("aload"),
 				"Should contain 'aload', got: " + text);
@@ -294,7 +294,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void varInsn_istore() {
 		VarInsnNode insn = new VarInsnNode(Opcodes.ISTORE, 2);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("istore"),
 				"Should contain 'istore', got: " + text);
@@ -303,7 +303,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void simpleInsn_areturn() {
 		InsnNode insn = new InsnNode(Opcodes.ARETURN);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		assertTrue(text.toLowerCase().contains("areturn"),
 				"Should contain 'areturn', got: " + text);
@@ -312,7 +312,7 @@ class BlwUtilInstructionFormatTest {
 	@Test
 	void simpleInsn_iconst0() {
 		InsnNode insn = new InsnNode(Opcodes.ICONST_0);
-		String text = BlwUtil.toString(insn);
+		String text = JvmPrinterUtil.toString(insn);
 		assertFalse(text.isBlank());
 		// JASM may format iconst_0 differently - just verify it's non-empty and meaningful
 		assertFalse(text.startsWith("<missing"),

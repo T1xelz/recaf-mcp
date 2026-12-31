@@ -9,12 +9,16 @@ import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.transport.HttpServletStreamableServerTransportProvider;
 import io.modelcontextprotocol.spec.McpSchema.ServerCapabilities;
+import jakarta.servlet.DispatcherType;
+import org.eclipse.jetty.ee11.servlet.FilterHolder;
 import org.eclipse.jetty.ee11.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee11.servlet.ServletHolder;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.slf4j.Logger;
 import software.coley.recaf.analytics.logging.Logging;
+
+import java.util.EnumSet;
 
 /**
  * Manages the lifecycle of the embedded Jetty HTTP server and MCP sync server.
@@ -99,6 +103,9 @@ public class McpServerManager {
 		// Build the MCP sync server with capabilities
 		mcpServer = McpServer.sync(transportProvider)
 				.serverInfo("recaf-mcp", BuildConfig.PLUGIN_VERSION)
+				.instructions("Reverse engineering of the JAR/APK/class workspace open in Recaf. " +
+						"Run tools through call-tools and batch related calls. search-tools finds tools and their parameters. " +
+						"Class names accept dots or slashes. Use rename-batch rather than many single renames.")
 				.jsonMapper(jsonMapper)
 				.jsonSchemaValidator(new DefaultJsonSchemaValidator())
 				.capabilities(ServerCapabilities.builder()
@@ -116,6 +123,7 @@ public class McpServerManager {
 
 		ServletContextHandler contextHandler = new ServletContextHandler();
 		contextHandler.setContextPath("/");
+		contextHandler.addFilter(new FilterHolder(new LocalRequestFilter(host)), "/*", EnumSet.of(DispatcherType.REQUEST));
 		contextHandler.addServlet(new ServletHolder(transportProvider), "/*");
 		jettyServer.setHandler(contextHandler);
 

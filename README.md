@@ -2,12 +2,26 @@
 
 MCP (Model Context Protocol) server plugin for [Recaf](https://github.com/Col-E/Recaf), enabling AI agents to perform Java reverse engineering tasks.
 
-3 tools across 2 categories for Cloudflare-style Code Mode workflows: dynamic tool discovery and Groovy scripting.
+72 tools behind 4 listed ones, so the client's context stays small:
+
+- `search-tools` finds tools and their parameters
+- `call-tools` runs one or up to 50 of them per request; adjacent read-only calls run in parallel, one failure does not stop the rest
+- `describe-recaf-api` and `execute-recaf-script` for Groovy scripting
+
+```json
+{"calls": [
+  {"tool": "workspace-open", "args": {"path": "C:/app.jar"}},
+  {"tool": "class-search-by-name", "args": {"pattern": "License"}},
+  {"tool": "decompile-method", "args": {"className": "LicenseCheck", "methodName": "verify"}}
+]}
+```
+
+`rename-batch` renames many classes, methods, fields and variables in one validated pass.
 
 ## Quick Start
 
 1. **Install the plugin** — download the JAR and drop it into Recaf's plugin directory
-2. **Start Recaf** — open a JAR/APK/class file, the MCP server starts automatically on `localhost:8085`
+2. **Start Recaf** — open a JAR/APK/class file, the MCP server starts automatically on `127.0.0.1:8085`
 3. **Connect your tool** — point your AI coding assistant at the MCP endpoint
 4. **Start with discovery** — call `search-tools` to find relevant tools before calling task-specific tools
 5. **Optional scripting** — enable `execute-recaf-script` only when needed (disabled by default)
@@ -26,7 +40,7 @@ MCP (Model Context Protocol) server plugin for [Recaf](https://github.com/Col-E/
 4. Connect your MCP client to:
 
 ```text
-http://localhost:8085/mcp
+http://127.0.0.1:8085/mcp
 ```
 
 5. Open your target JAR/APK/class in Recaf.
@@ -55,7 +69,7 @@ java -Drecaf.mcp.script.execution.enabled=true -jar recaf.jar
 
 **Option A: Download release**
 
-Download `recaf-mcp-plugin-0.2.0.jar` from the [Releases](../../releases) page and copy it to your Recaf plugins directory:
+Download `recaf-mcp-plugin-0.3.0.jar` from the [Releases](../../releases) page and copy it to your Recaf plugins directory:
 
 | OS | Plugin Directory |
 |---------|----------------------------------------------|
@@ -71,7 +85,7 @@ cd recaf-mcp/recaf-mcp-plugin
 ./gradlew shadowJar
 ```
 
-Then copy `build/libs/recaf-mcp-plugin-0.2.0.jar` to your plugins directory (see table above).
+Then copy `build/libs/recaf-mcp-plugin-0.3.0.jar` to your plugins directory (see table above).
 
 ### Stdio Bridge (optional)
 
@@ -91,7 +105,7 @@ This installs the `recaf-mcp-bridge` command globally.
 **HTTP mode** (recommended — no bridge needed):
 
 ```bash
-claude mcp add --transport http recaf http://localhost:8085/mcp
+claude mcp add --transport http recaf http://127.0.0.1:8085/mcp
 ```
 
 **Stdio mode** (if HTTP transport is not supported):
@@ -105,7 +119,7 @@ claude mcp add recaf -- recaf-mcp-bridge
 **If the tool supports HTTP/SSE MCP servers**, point it at:
 
 ```
-http://localhost:8085/mcp
+http://127.0.0.1:8085/mcp
 ```
 
 This is a Streamable HTTP endpoint. Example configurations:
@@ -118,7 +132,7 @@ This is a Streamable HTTP endpoint. Example configurations:
   "servers": {
     "recaf": {
       "type": "http",
-      "url": "http://localhost:8085/mcp"
+      "url": "http://127.0.0.1:8085/mcp"
     }
   }
 }
@@ -185,6 +199,7 @@ This feature executes user-provided code inside the Recaf JVM. Keep it disabled 
 | `RECAF_MCP_HOST` / `-Drecaf.mcp.host` | `127.0.0.1` | Bind address |
 | `RECAF_MCP_PORT` / `-Drecaf.mcp.port` | `8085` | Listen port |
 | `-Drecaf.mcp.format` | `toon` | Response format: `toon` (token-optimized, ~36% smaller) or `json` |
+| `-Drecaf.mcp.tools` | `gateway` | `all` lists every tool over MCP instead of only the four above |
 | `RECAF_MCP_SCRIPT_EXECUTION_ENABLED` / `-Drecaf.mcp.script.execution.enabled` | `false` | Enables `execute-recaf-script` (disabled by default for safety) |
 
 Environment variables take priority over system properties.
@@ -227,10 +242,8 @@ need `execute-recaf-script` (still off by default).
 
 ### Notes & limitations
 
-- The `--input` flag is currently **required** in headless mode — there is
-  no MCP `open-workspace` tool yet, so the agent can only operate on the
-  workspace specified at launch. Multi-target sessions need a UI restart
-  until that tool lands.
+- Pass `--idle` to keep Recaf running without `--input`, then open targets
+  with the `workspace-open` tool.
 - Dropping the JavaFX module path entirely fails CDI bootstrap with
   `Failed to create Recaf CDI container`. The jars are required even
   though the toolkit never starts.
@@ -254,6 +267,12 @@ Validated end-to-end using `./gradlew runRecaf` and a real workspace JAR (`SKlau
 - Verified `execute-recaf-script` succeeds when `RECAF_MCP_SCRIPT_EXECUTION_ENABLED=true`
 
 ## Building & Development
+
+Built against Recaf `7c8b7a0470`. SSVM needs JDK 11 or 17: set `JAVA_11_HOME`, on Windows an installed
+JDK 17 is found automatically. The plugin JAR holds a small bootstrap and a nested runtime JAR, because
+Recaf loads every class of a plugin JAR up front.
+
+On Windows use `127.0.0.1` rather than `localhost` in client configs: trying IPv6 first can add 2 s per request.
 
 ```bash
 # Build plugin

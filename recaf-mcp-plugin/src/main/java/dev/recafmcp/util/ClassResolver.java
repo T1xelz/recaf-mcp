@@ -3,6 +3,7 @@ package dev.recafmcp.util;
 import dev.recafmcp.cache.ClassInventoryCache;
 import software.coley.recaf.path.ClassPathNode;
 import software.coley.recaf.workspace.model.Workspace;
+import software.coley.recaf.workspace.model.resource.WorkspaceResource;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -69,6 +70,13 @@ public final class ClassResolver {
 		if (exact != null) return exact;
 
 		String simpleName = simpleName(normalized);
+		// The application's own class wins over JDK and library classes of the same simple name
+		List<String> primaryMatches = primaryClassNames(workspace).stream()
+				.filter(className -> simpleName(className).equals(simpleName))
+				.toList();
+		if (primaryMatches.size() == 1) return workspace.findClass(primaryMatches.getFirst());
+		if (primaryMatches.size() > 1) return null;
+
 		if (inventory != null) {
 			List<String> matches = inventory.classNamesBySimpleName().getOrDefault(simpleName, List.of());
 			if (matches.size() == 1) {
@@ -99,6 +107,8 @@ public final class ClassResolver {
 	 */
 	public static List<String> findSimilarClassNames(Workspace workspace, String name, int maxResults) {
 		if (workspace == null || name == null || maxResults <= 0) return List.of();
+		List<String> primary = findSimilarClassNames(primaryClassNames(workspace), name, maxResults);
+		if (!primary.isEmpty()) return primary;
 		return findSimilarClassNames(
 				workspace.classesStream().map(cpn -> cpn.getValue().getName()).toList(),
 				name,
@@ -154,6 +164,16 @@ public final class ClassResolver {
 				.limit(maxResults)
 				.map(Scored::className)
 				.toList();
+	}
+
+	private static List<String> primaryClassNames(Workspace workspace) {
+		WorkspaceResource primary = workspace.getPrimaryResource();
+		if (primary == null || primary.getJvmClassBundle() == null) return List.of();
+		List<String> names = new ArrayList<>(primary.getJvmClassBundle().keySet());
+		if (primary.getAndroidClassBundles() != null) {
+			primary.getAndroidClassBundles().values().forEach(bundle -> names.addAll(bundle.keySet()));
+		}
+		return names;
 	}
 
 	private static String simpleName(String className) {

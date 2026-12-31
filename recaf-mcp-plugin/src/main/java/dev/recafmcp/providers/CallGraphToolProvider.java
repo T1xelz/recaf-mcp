@@ -20,6 +20,7 @@ import software.coley.recaf.services.callgraph.MethodVertex;
 import software.coley.recaf.services.workspace.WorkspaceManager;
 import software.coley.recaf.workspace.model.Workspace;
 
+import java.util.concurrent.TimeUnit;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -40,6 +41,7 @@ import java.util.Set;
  */
 public class CallGraphToolProvider extends AbstractToolProvider {
 	private static final Logger logger = Logging.get(CallGraphToolProvider.class);
+	private static final int READY_TIMEOUT_SECONDS = 45;
 
 	private final CallGraphService callGraphService;
 
@@ -283,21 +285,13 @@ public class CallGraphToolProvider extends AbstractToolProvider {
 		Tool tool = Tool.builder()
 				.name("callgraph-build")
 				.description("Trigger construction of the call graph for the current workspace. " +
-						"This must be done before using callgraph-callers or callgraph-callees. " +
-						"May take a moment for large workspaces.")
+						"Optional, the other callgraph tools build it on first use.")
 				.inputSchema(createSchema(Map.of(), List.of()))
 				.build();
 		registerTool(tool, (exchange, args) -> {
 			Workspace workspace = requireWorkspace();
 
-			CallGraph callGraph = callGraphService.getCurrentWorkspaceCallGraph();
-			if (callGraph == null) {
-				callGraph = callGraphService.newCallGraph(workspace);
-			}
-
-			if (!callGraph.isInitialized()) {
-				callGraph.initialize();
-			}
+			CallGraph callGraph = readyCallGraph();
 
 			LinkedHashMap<String, Object> result = new LinkedHashMap<>();
 			result.put("status", "initialized");
@@ -307,6 +301,34 @@ public class CallGraphToolProvider extends AbstractToolProvider {
 	}
 
 	// ---- Helpers ----
+
+	/**
+	 * Recaf fills the graph in the background, and an unfinished one silently lacks calls.
+	 *
+	 * @return The complete graph of the current workspace, built on first use.
+	 */
+	private CallGraph readyCallGraph() {
+		CallGraph callGraph = callGraphService.getCurrentWorkspaceCallGraph();
+		if (callGraph == null) {
+			throw new IllegalStateException("No call graph is available for the current workspace");
+		}
+		if (!callGraph.isInitialized()) {
+			callGraph.initialize();
+		}
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(READY_TIMEOUT_SECONDS);
+		while (!callGraph.isReady().getValue()) {
+			if (System.nanoTime() > deadline) {
+				throw new IllegalStateException("The call graph is still being built, try again shortly");
+			}
+			try {
+				Thread.sleep(20);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException("Interrupted while waiting for the call graph", e);
+			}
+		}
+		return callGraph;
+	}
 
 	/**
 	 * Resolve a method to its {@link MethodVertex} in the call graph.
@@ -321,10 +343,7 @@ public class CallGraphToolProvider extends AbstractToolProvider {
 	                                         String className,
 	                                         String methodName,
 	                                         String methodDescriptor) {
-		CallGraph callGraph = callGraphService.getCurrentWorkspaceCallGraph();
-		if (callGraph == null) {
-			return null;
-		}
+		CallGraph callGraph = readyCallGraph();
 
 		ClassPathNode classPath = ClassResolver.resolveClass(workspace, className);
 		if (classPath == null) {

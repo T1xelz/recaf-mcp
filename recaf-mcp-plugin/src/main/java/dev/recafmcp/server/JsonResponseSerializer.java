@@ -2,18 +2,16 @@ package dev.recafmcp.server;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
 
 /**
- * Serializes MCP tool responses as pretty-printed JSON using Jackson.
+ * Serializes MCP tool responses as compact JSON using Jackson.
  */
 public class JsonResponseSerializer implements ResponseSerializer {
 
 	private final ObjectMapper objectMapper;
 
 	public JsonResponseSerializer() {
-		this.objectMapper = new ObjectMapper()
-				.enable(SerializationFeature.INDENT_OUTPUT);
+		this.objectMapper = new ObjectMapper();
 	}
 
 	@Override

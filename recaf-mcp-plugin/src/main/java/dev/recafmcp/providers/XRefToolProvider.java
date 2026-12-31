@@ -326,23 +326,15 @@ public class XRefToolProvider extends AbstractToolProvider {
 			PathNode<?> path = result.getPath();
 
 			if (path != null) {
-				// Extract containing class
+				// Every row has the same keys so TOON can emit one compact table
 				ClassInfo classInfo = path.getValueOfType(ClassInfo.class);
+				ClassMember member = path.getValueOfType(ClassMember.class);
+				JvmInstructionPathNode instrNode = path.getPathOfType(AbstractInsnNode.class);
 				if (classInfo != null) {
 					entry.put("className", classInfo.getName());
-				}
-
-				// Extract containing method (name + descriptor)
-				ClassMember member = path.getValueOfType(ClassMember.class);
-				if (member != null) {
-					entry.put("memberName", member.getName());
-					entry.put("memberDescriptor", member.getDescriptor());
-				}
-
-				// Extract instruction index if available
-				JvmInstructionPathNode instrNode = path.getPathOfType(AbstractInsnNode.class);
-				if (instrNode != null) {
-					entry.put("instructionIndex", instrNode.getInstructionIndex());
+					entry.put("memberName", member != null ? member.getName() : null);
+					entry.put("memberDescriptor", member != null ? member.getDescriptor() : null);
+					entry.put("instructionIndex", instrNode != null ? instrNode.getInstructionIndex() : null);
 				}
 			}
 

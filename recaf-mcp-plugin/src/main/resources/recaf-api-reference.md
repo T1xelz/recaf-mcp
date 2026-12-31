@@ -16,7 +16,7 @@ Variable: `workspace` (`software.coley.recaf.workspace.model.Workspace`)
 
 ```groovy
 // Stream all JVM classes
-workspace.jvmClassesStream()                    // Stream<ClassPathNode>
+workspace.jvmClassesStream(false)                    // Stream<ClassPathNode>; no-arg version also includes JDK runtime classes
 
 // Stream only primary resource classes (application, not libraries)
 workspace.getPrimaryResource().jvmClassBundleStream()  // Stream<JvmClassBundle>
@@ -174,7 +174,7 @@ The script-execution wrapper surfaces the message in the tool result.
 "com/example/Foo".replace('/', '.')   // "com.example.Foo"
 
 // Collect from stream
-workspace.jvmClassesStream()
+workspace.jvmClassesStream(false)
     .map { it.getValue().getName() }
     .filter { it.startsWith("com/example") }
     .collect(java.util.stream.Collectors.toList())
@@ -187,4 +187,4 @@ workspace.jvmClassesStream()
 - Scripts should `return` a value, or the last expression is returned automatically.
 - Returned objects are serialized via `.toString()`. Use maps, lists, or strings for structured output.
 - Print statements (`println`) are captured and included in output.
-- Example: `return workspace.jvmClassesStream().count()` returns the class count.
+- Example: `return workspace.jvmClassesStream(false).count()` returns the class count.

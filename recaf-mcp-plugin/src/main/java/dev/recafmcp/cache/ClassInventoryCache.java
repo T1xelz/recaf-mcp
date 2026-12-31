@@ -50,7 +50,7 @@ public final class ClassInventoryCache {
 	public static Inventory buildInventory(Workspace workspace) {
 		Objects.requireNonNull(workspace, "workspace");
 
-		List<JvmClassEntry> jvmClassEntries = workspace.jvmClassesStream()
+		List<JvmClassEntry> jvmClassEntries = workspace.jvmClassesStream(false)
 				.map(cpn -> (JvmClassInfo) cpn.getValue())
 				.map(cls -> new JvmClassEntry(
 						cls.getName(),

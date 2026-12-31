@@ -1,10 +1,10 @@
 package dev.recafmcp.cache;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import software.coley.recaf.workspace.model.Workspace;
 
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -12,7 +12,11 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class WorkspaceRevisionTracker {
 	private final AtomicLong nextIdentity = new AtomicLong(1);
-	private final ConcurrentMap<Workspace, WorkspaceState> states = new ConcurrentHashMap<>();
+	/**
+	 * Weak keys compare by identity. {@code BasicWorkspace.hashCode()} walks the whole workspace and
+	 * changes when a class does, so it must not be used for lookups here.
+	 */
+	private final Cache<Workspace, WorkspaceState> states = Caffeine.newBuilder().weakKeys().build();
 
 	public long getRevision(Workspace workspace) {
 		Objects.requireNonNull(workspace, "workspace");
@@ -33,11 +37,11 @@ public final class WorkspaceRevisionTracker {
 		if (workspace == null) {
 			return;
 		}
-		states.remove(workspace);
+		states.invalidate(workspace);
 	}
 
 	private WorkspaceState stateFor(Workspace workspace) {
-		return states.computeIfAbsent(
+		return states.get(
 				workspace,
 				ignored -> new WorkspaceState(nextIdentity.getAndIncrement(), new AtomicLong())
 		);

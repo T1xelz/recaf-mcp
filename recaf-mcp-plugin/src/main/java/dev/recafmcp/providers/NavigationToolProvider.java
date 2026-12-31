@@ -3,6 +3,7 @@ package dev.recafmcp.providers;
 import dev.recafmcp.cache.ClassInventoryCache;
 import dev.recafmcp.cache.WorkspaceRevisionTracker;
 import dev.recafmcp.util.ClassResolver;
+import dev.recafmcp.util.ErrorHelper;
 import dev.recafmcp.util.PaginationUtil;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.spec.McpSchema.JsonSchema;
@@ -27,7 +28,6 @@ import java.util.stream.Collectors;
  * within a Recaf workspace.
  */
 public class NavigationToolProvider extends AbstractToolProvider {
-	private static final int MAX_SUGGESTIONS = 5;
 	private final ClassInventoryCache classInventoryCache;
 	private final WorkspaceRevisionTracker revisionTracker;
 
@@ -71,22 +71,6 @@ public class NavigationToolProvider extends AbstractToolProvider {
 		long revision = revisionTracker.getRevision(workspace);
 		ClassInventoryCache.Key key = classInventoryCache.keyFor(workspaceIdentity, revision);
 		return classInventoryCache.getOrLoad(key, () -> ClassInventoryCache.buildInventory(workspace));
-	}
-
-	private static String classNotFoundWithSuggestions(String normalizedClassName,
-	                                                   ClassInventoryCache.Inventory inventory) {
-		StringBuilder sb = new StringBuilder();
-		sb.append("Class '").append(normalizedClassName).append("' not found.");
-
-		List<String> suggestions = ClassResolver.findSimilarClassNames(inventory, normalizedClassName, MAX_SUGGESTIONS);
-		if (!suggestions.isEmpty()) {
-			sb.append(" Did you mean one of these?\n");
-			for (String suggestion : suggestions) {
-				sb.append("  - ").append(suggestion).append('\n');
-			}
-		}
-
-		return sb.toString();
 	}
 
 	// ---- class-list ----
@@ -182,7 +166,7 @@ public class NavigationToolProvider extends AbstractToolProvider {
 
 			ClassPathNode node = ClassResolver.resolveClass(workspace, normalized, inventory);
 			if (node == null) {
-				return createErrorResult(classNotFoundWithSuggestions(normalized, inventory));
+				return createErrorResult(ErrorHelper.classNotFound(normalized, workspace));
 			}
 
 			ClassInfo classInfo = node.getValue();
@@ -246,7 +230,7 @@ public class NavigationToolProvider extends AbstractToolProvider {
 
 			ClassPathNode node = ClassResolver.resolveClass(workspace, normalized, inventory);
 			if (node == null) {
-				return createErrorResult(classNotFoundWithSuggestions(normalized, inventory));
+				return createErrorResult(ErrorHelper.classNotFound(normalized, workspace));
 			}
 
 			List<String> hierarchy = new ArrayList<>();
@@ -297,7 +281,7 @@ public class NavigationToolProvider extends AbstractToolProvider {
 			String normalized = ClassResolver.normalizeClassName(className);
 			ClassPathNode node = ClassResolver.resolveClass(workspace, normalized, inventory);
 			if (node == null) {
-				return createErrorResult(classNotFoundWithSuggestions(normalized, inventory));
+				return createErrorResult(ErrorHelper.classNotFound(normalized, workspace));
 			}
 
 			List<MethodMember> allMethods = node.getValue().getMethods();
@@ -340,7 +324,7 @@ public class NavigationToolProvider extends AbstractToolProvider {
 			String normalized = ClassResolver.normalizeClassName(className);
 			ClassPathNode node = ClassResolver.resolveClass(workspace, normalized, inventory);
 			if (node == null) {
-				return createErrorResult(classNotFoundWithSuggestions(normalized, inventory));
+				return createErrorResult(ErrorHelper.classNotFound(normalized, workspace));
 			}
 
 			List<FieldMember> allFields = node.getValue().getFields();
@@ -390,7 +374,7 @@ public class NavigationToolProvider extends AbstractToolProvider {
 			String normalized = ClassResolver.normalizeClassName(className);
 			ClassPathNode node = ClassResolver.resolveClass(workspace, normalized, inventory);
 			if (node == null) {
-				return createErrorResult(classNotFoundWithSuggestions(normalized, inventory));
+				return createErrorResult(ErrorHelper.classNotFound(normalized, workspace));
 			}
 
 			ClassInfo classInfo = node.getValue();
@@ -545,7 +529,7 @@ public class NavigationToolProvider extends AbstractToolProvider {
 			String normalized = ClassResolver.normalizeClassName(className);
 			ClassPathNode node = ClassResolver.resolveClass(workspace, normalized, inventory);
 			if (node == null) {
-				return createErrorResult(classNotFoundWithSuggestions(normalized, inventory));
+				return createErrorResult(ErrorHelper.classNotFound(normalized, workspace));
 			}
 
 			ClassInfo classInfo = node.getValue();

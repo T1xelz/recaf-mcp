@@ -1,5 +1,6 @@
 package dev.recafmcp.cache;
 
+import me.darknet.assembler.backend.jvm.printer.JvmPrinterUtil;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import org.objectweb.asm.ClassReader;
@@ -12,7 +13,6 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 import software.coley.recaf.info.JvmClassInfo;
-import software.coley.recaf.util.BlwUtil;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -82,7 +82,7 @@ public final class InstructionAnalysisCache {
 			for (int i = 0; i < methodInstructions.size(); i++) {
 				AbstractInsnNode insn = methodInstructions.get(i);
 				if (insn.getOpcode() >= 0) {
-					instructions.add(new InstructionText(i, BlwUtil.toString(insn)));
+					instructions.add(new InstructionText(i, JvmPrinterUtil.toString(insn)));
 				}
 				switch (insn) {
 					case MethodInsnNode min -> {

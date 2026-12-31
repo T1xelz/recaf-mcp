@@ -33,6 +33,7 @@ public abstract class AbstractToolProvider implements ToolProvider {
 	protected final WorkspaceManager workspaceManager;
 	protected ResponseSerializer responseSerializer;
 	private ToolRegistry toolRegistry;
+	private boolean exposed = true;
 
 	protected AbstractToolProvider(McpSyncServer server, WorkspaceManager workspaceManager) {
 		this.server = server;
@@ -106,6 +107,24 @@ public abstract class AbstractToolProvider implements ToolProvider {
 				"type", "array",
 				"description", description,
 				"items", Map.of("type", itemType)
+		);
+	}
+
+	/** Schema of the {@code startLine} argument understood by {@link #createSourceResult}. */
+	protected static final Map<String, Object> START_LINE_PARAM = intParam("First line to return, 1-based (default 1)");
+	/** Schema of the {@code maxLines} argument understood by {@link #createSourceResult}. */
+	protected static final Map<String, Object> MAX_LINES_PARAM = intParam("Maximum lines to return (default: all)");
+
+	/**
+	 * Create a schema entry for an array of objects.
+	 */
+	protected static Map<String, Object> objectArrayParam(String description,
+	                                                      Map<String, Object> properties,
+	                                                      List<String> required) {
+		return Map.of(
+				"type", "array",
+				"description", description,
+				"items", Map.of("type", "object", "properties", properties, "required", required)
 		);
 	}
 
@@ -264,6 +283,29 @@ public abstract class AbstractToolProvider implements ToolProvider {
 	}
 
 	/**
+	 * Return source code as raw text under a one-line header. Encoding it as a TOON/JSON string would
+	 * escape every newline and quote, which costs tokens and hurts readability.
+	 *
+	 * @param header What the text is.
+	 * @param source The text itself.
+	 * @param args   Tool arguments, read for {@code startLine} and {@code maxLines}.
+	 */
+	protected static CallToolResult createSourceResult(String header, String source, Map<String, Object> args) {
+		int startLine = Math.max(1, getInt(args, "startLine", 1));
+		int maxLines = getInt(args, "maxLines", 0);
+		List<String> lines = source.stripTrailing().lines().toList();
+		if (startLine == 1 && (maxLines <= 0 || maxLines >= lines.size())) {
+			return createTextResult("// " + header + ", " + lines.size() + " lines\n" + String.join("\n", lines));
+		}
+		if (startLine > lines.size()) {
+			return createErrorResult("startLine " + startLine + " is past the end, there are " + lines.size() + " lines");
+		}
+		int end = maxLines <= 0 ? lines.size() : (int) Math.min(lines.size(), startLine - 1L + maxLines);
+		return createTextResult("// " + header + ", lines " + startLine + "-" + end + " of " + lines.size() + "\n" +
+				String.join("\n", lines.subList(startLine - 1, end)));
+	}
+
+	/**
 	 * Create an error result.
 	 *
 	 * @param message Human-readable error message.
@@ -314,9 +356,13 @@ public abstract class AbstractToolProvider implements ToolProvider {
 			String category = getClass().getSimpleName()
 					.replace("ToolProvider", "")
 					.replace("Provider", "");
-			toolRegistry.register(tool.name(), tool.description(), category);
+			toolRegistry.register(tool, category, args -> safeHandler.apply(null, new CallToolRequest(tool.name(), args)));
 		}
 
+		if (!exposed) {
+			logger.debug("Registered gateway-only tool: {}", tool.name());
+			return;
+		}
 		server.addTool(SyncToolSpecification.builder()
 				.tool(tool)
 				.callHandler(safeHandler)
@@ -340,5 +386,13 @@ public abstract class AbstractToolProvider implements ToolProvider {
 	 */
 	public void setToolRegistry(ToolRegistry toolRegistry) {
 		this.toolRegistry = toolRegistry;
+	}
+
+	/**
+	 * @param exposed {@code false} to keep this provider's tools out of the MCP tool list, leaving them
+	 *                reachable only through {@code call-tools}.
+	 */
+	public void setExposed(boolean exposed) {
+		this.exposed = exposed;
 	}
 }
